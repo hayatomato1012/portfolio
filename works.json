@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-22T15:42:19Z",
+  "hero": {
+    "src": "media/hero-photo.jpg",
+    "alt": "Hayato Fukasawa Hero Photograph"
+  },
+  "selected": [
+    {
+      "id": "sel_6f683f2f",
+      "src": "media/selected/2.jpg",
+      "title": "",
+      "year": "2026",
+      "caption": ""
+    },
+    {
+      "id": "sel_3b954c38",
+      "src": "media/selected/3.jpg",
+      "title": "",
+      "year": "2026",
+      "caption": ""
+    },
+    {
+      "id": "sel_e6fd039c",
+      "src": "media/selected/5.jpg",
+      "title": "",
+      "year": "2026",
+      "caption": ""
+    },
+    {
+      "id": "sel_61c4d4ac",
+      "src": "media/selected/4.jpg",
+      "title": "",
+      "year": "2026",
+      "caption": ""
+    }
+  ],
+  "series": [],
+  "street": [],
+  "mediaArt": []
+}
