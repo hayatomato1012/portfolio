@@ -9,3 +9,5 @@ blender/
 __pycache__/
 *.pyc
 *.tmp
+
+MANUAL.md
