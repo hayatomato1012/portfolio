@@ -28,6 +28,51 @@ const REFINED_PALETTE_RGB = [
   [201, 166, 107]
 ];
 
+// =========================================
+// ローディング画面制御
+// =========================================
+const siteLoader = document.getElementById("site-loader");
+const siteLoaderFill = document.getElementById("site-loader-fill");
+const loadState = {
+  worksDone: false,
+  treeDone: !USE_EXTERNAL_MODELS,
+  treeProgress: USE_EXTERNAL_MODELS ? 0 : 1,
+  dismissed: false
+};
+
+function updateLoaderProgress() {
+  if (!siteLoaderFill) return;
+  const worksPart = loadState.worksDone ? 0.25 : 0.08;
+  const treePart = loadState.treeProgress * 0.75;
+  const pct = Math.min(100, Math.round((worksPart + treePart) * 100));
+  siteLoaderFill.style.width = `${pct}%`;
+}
+
+function tryDismissLoader(force = false) {
+  if (loadState.dismissed) return;
+  const currentHash = window.location.hash.replace("#", "") || "home";
+  const needsTree = currentHash === "home" || currentHash === "contact";
+  const ready = loadState.worksDone && (!needsTree || loadState.treeDone);
+  if (!force && !ready) return;
+
+  loadState.dismissed = true;
+  if (siteLoaderFill) siteLoaderFill.style.width = "100%";
+
+  // 初回フレームの描画が落ち着いてからフェードアウト
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      if (siteLoader) {
+        siteLoader.classList.add("is-hidden");
+        setTimeout(() => siteLoader.remove(), 950);
+      }
+    });
+  });
+}
+
+updateLoaderProgress();
+// 通信が不安定な場合でも最大7秒で必ず解除する安全タイマー
+setTimeout(() => tryDismissLoader(true), 7000);
+
 function createPlaceholder(label, colorA, colorB, w = 1500, h = 1000) {
   const svg = `
     <svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
@@ -164,6 +209,10 @@ async function loadWorksData() {
     updateHorizontalTracks(0);
     buildHeroDotMask();
   }
+
+  loadState.worksDone = true;
+  updateLoaderProgress();
+  tryDismissLoader();
 }
 
 // =========================================
@@ -666,6 +715,43 @@ function cacheHorizontalMetrics() {
   });
 }
 
+function refreshHomeTracksLayout() {
+  cacheHorizontalMetrics();
+  updateHorizontalTracks(0);
+}
+
+let safariRelayoutQueued = false;
+function forceSafariTrackRelayout() {
+  if (safariRelayoutQueued) return;
+  safariRelayoutQueued = true;
+  requestAnimationFrame(() => {
+    safariRelayoutQueued = false;
+    [trackPhotos, trackMedia].forEach((track) => {
+      if (!track) return;
+      track.style.display = "none";
+      void track.offsetHeight;
+      track.style.display = "";
+    });
+    refreshHomeTracksLayout();
+  });
+}
+
+function applyCardAspect(card, mediaEl, width, height) {
+  if (width > 0 && height > 0) {
+    const ratio = `${width} / ${height}`;
+    card.style.aspectRatio = ratio;
+    card.style.flexShrink = "0";
+    mediaEl.style.aspectRatio = ratio;
+  }
+  forceSafariTrackRelayout();
+}
+
+if (typeof ResizeObserver !== "undefined") {
+  const trackResizeObserver = new ResizeObserver(() => refreshHomeTracksLayout());
+  if (trackPhotos) trackResizeObserver.observe(trackPhotos);
+  if (trackMedia) trackResizeObserver.observe(trackMedia);
+}
+
 function buildHomeTracks() {
   trackPhotos.innerHTML = "";
   selectedPhotos.forEach((item) => {
@@ -673,10 +759,12 @@ function buildHomeTracks() {
     a.href = "#photography";
     a.className = "h-card";
     const img = document.createElement("img");
-    img.src = item.src;
     img.alt = item.title || "Selected photograph";
-    img.loading = "lazy";
-    img.addEventListener("load", cacheHorizontalMetrics);
+    img.decoding = "async";
+    const onImgReady = () => applyCardAspect(a, img, img.naturalWidth, img.naturalHeight);
+    img.addEventListener("load", onImgReady);
+    img.src = item.src;
+    if (img.complete && img.naturalWidth > 0) onImgReady();
     a.appendChild(img);
     trackPhotos.appendChild(a);
   });
@@ -688,26 +776,32 @@ function buildHomeTracks() {
     a.className = "h-card";
     if (work.src) {
       const video = document.createElement("video");
-      video.src = work.src;
-      if (work.poster) video.poster = work.poster;
       video.muted = true;
       video.loop = true;
       video.playsInline = true;
       video.preload = "metadata";
-      video.addEventListener("loadedmetadata", cacheHorizontalMetrics);
+      if (work.poster) video.poster = work.poster;
+      const onVideoReady = () => applyCardAspect(a, video, video.videoWidth, video.videoHeight);
+      video.addEventListener("loadedmetadata", onVideoReady);
+      // ポスター未設定でも Safari で先頭フレームが表示されるようにする
+      video.src = work.poster ? work.src : `${work.src}#t=0.001`;
       a.appendChild(video);
       a.addEventListener("mouseenter", () => video.play().catch(() => { }));
       a.addEventListener("mouseleave", () => { video.pause(); video.currentTime = 0; });
     } else {
       const img = document.createElement("img");
-      img.src = work.poster;
       img.alt = work.title;
-      img.loading = "lazy";
-      img.addEventListener("load", cacheHorizontalMetrics);
+      img.decoding = "async";
+      const onImgReady = () => applyCardAspect(a, img, img.naturalWidth, img.naturalHeight);
+      img.addEventListener("load", onImgReady);
+      img.src = work.poster;
+      if (img.complete && img.naturalWidth > 0) onImgReady();
       a.appendChild(img);
     }
     trackMedia.appendChild(a);
   });
+
+  refreshHomeTracksLayout();
 }
 
 let artworkDimFactor = 1.0;
@@ -780,6 +874,7 @@ function buildSelectedCarousel() {
     const img = document.createElement("img");
     img.src = item.src;
     img.alt = item.title || "Selected photograph";
+    img.decoding = "async";
     img.addEventListener("load", () => positionSelectedCarousel(false));
     div.appendChild(img);
 
@@ -893,7 +988,7 @@ function renderPhotographsExtras() {
       a.href = `#series/${encodeURIComponent(s.slug)}`;
       a.className = "series-card";
       a.innerHTML = `
-        <div class="series-card-thumb"><img src="${escapeHtml(s.cover)}" alt="${escapeHtml(s.title)}" loading="lazy"></div>
+        <div class="series-card-thumb"><img src="${escapeHtml(s.cover)}" alt="${escapeHtml(s.title)}" decoding="async"></div>
         <div class="series-card-caption">
           <span class="series-card-title">${escapeHtml(s.title)}</span>
           <span class="series-card-year">${escapeHtml(s.year)}</span>
@@ -915,6 +1010,7 @@ function renderPhotographsExtras() {
       img.src = photo.src;
       img.alt = photo.title || `Street photograph ${idx + 1}`;
       img.loading = "lazy";
+      img.decoding = "async";
       div.appendChild(img);
       div.addEventListener("click", () => {
         openLightbox(streetPhotos.map((p) => ({ type: "photo", src: p.src, title: p.title })), idx, true);
@@ -963,6 +1059,7 @@ function renderSeriesDetailPage(slug) {
     img.src = photo.src;
     img.alt = photo.title || `${series.title} ${idx + 1}`;
     img.loading = "lazy";
+    img.decoding = "async";
     div.appendChild(img);
     div.addEventListener("click", () => {
       openLightbox(series.photos.map((p) => ({ type: "photo", src: p.src, title: p.title })), idx, true);
@@ -987,7 +1084,7 @@ function renderMediaArtPage() {
   if (featured) {
     if (featured.src) {
       const video = document.createElement("video");
-      video.src = featured.src;
+      video.src = featured.poster ? featured.src : `${featured.src}#t=0.001`;
       if (featured.poster) video.poster = featured.poster;
       video.muted = true;
       video.loop = true;
@@ -999,6 +1096,7 @@ function renderMediaArtPage() {
       const img = document.createElement("img");
       img.src = featured.poster;
       img.alt = featured.title;
+      img.decoding = "async";
       mediaFeaturedWrap.appendChild(img);
     }
     const cap = document.createElement("div");
@@ -1027,7 +1125,7 @@ function renderMediaArtPage() {
     thumb.className = "media-thumb";
     if (work.src) {
       const video = document.createElement("video");
-      video.src = work.src;
+      video.src = work.poster ? work.src : `${work.src}#t=0.001`;
       if (work.poster) video.poster = work.poster;
       video.muted = true;
       video.loop = true;
@@ -1040,7 +1138,7 @@ function renderMediaArtPage() {
       const img = document.createElement("img");
       img.src = work.poster;
       img.alt = work.title;
-      img.loading = "lazy";
+      img.decoding = "async";
       thumb.appendChild(img);
     }
 
@@ -1650,9 +1748,24 @@ if (USE_EXTERNAL_MODELS) {
       enhancePBRMaterial(gltf.scene, false);
       treePivot.add(gltf.scene);
       treeClickTargetMesh = gltf.scene;
+      loadState.treeProgress = 1;
+      loadState.treeDone = true;
+      updateLoaderProgress();
+      tryDismissLoader();
     },
-    undefined,
-    (err) => console.error("tree.glb load error:", err)
+    (xhr) => {
+      if (xhr && xhr.lengthComputable && xhr.total > 0) {
+        loadState.treeProgress = Math.min(0.95, xhr.loaded / xhr.total);
+        updateLoaderProgress();
+      }
+    },
+    (err) => {
+      console.error("tree.glb load error:", err);
+      loadState.treeProgress = 1;
+      loadState.treeDone = true;
+      updateLoaderProgress();
+      tryDismissLoader();
+    }
   );
 
   loader.load(
