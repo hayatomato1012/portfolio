@@ -65,6 +65,10 @@ function tryDismissLoader(force = false) {
         siteLoader.classList.add("is-hidden");
         setTimeout(() => siteLoader.remove(), 950);
       }
+      // ローダー解除後に月を一度だけ軽く「コトン」と揺らす
+      setTimeout(() => {
+        if (typeof triggerInitialMoonNudge === "function") triggerInitialMoonNudge();
+      }, 420);
     });
   });
 }
@@ -98,6 +102,9 @@ let selectedPhotos = [];
 let photoSeries = [];
 let streetPhotos = [];
 let mediaArtWorks = [];
+
+let lastMaskW = 0;
+let lastMaskH = 0;
 
 function escapeHtml(str) {
   return String(str).replace(/[&<>"']/g, (m) => ({
@@ -216,7 +223,7 @@ async function loadWorksData() {
 }
 
 // =========================================
-// Web Audio API ジェネレーティブ音響（スタート時ON＋自動アンロック）
+// Web Audio API ジェネレーティブ音響（スマホ完全アンロック対応）
 // =========================================
 const soundEngine = (() => {
   let ctx = null;
@@ -236,6 +243,8 @@ const soundEngine = (() => {
   let melodyAnalyser = null;
   let melodyData = null;
   let smoothMelodyLevel = 0;
+
+  let silentAudioEl = null;
 
   const NIGHT_CHORDS = [
     [73.42, 110.0, 164.81, 261.63],
@@ -377,52 +386,96 @@ const soundEngine = (() => {
     nextSparseDropAt = performance.now() + 2000;
   }
 
+  function unlockMobileAudioHardware() {
+    if (navigator.audioSession) {
+      try { navigator.audioSession.type = "playback"; } catch (_) { }
+    }
+    if (!silentAudioEl) {
+      try {
+        // 極小無音WAVでiOSのサイレントスイッチ制限を回避
+        silentAudioEl = document.createElement("audio");
+        silentAudioEl.setAttribute("playsinline", "");
+        silentAudioEl.loop = false;
+        silentAudioEl.src = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+        silentAudioEl.volume = 0.001;
+      } catch (_) { }
+    }
+    if (silentAudioEl) {
+      const p = silentAudioEl.play();
+      if (p && p.catch) p.catch(() => { });
+    }
+  }
+
+  function playSilentWebAudioTick() {
+    if (!ctx) return;
+    try {
+      const buf = ctx.createBuffer(1, 1, 22050);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch (_) { }
+  }
+
   function ensureStarted() {
-    if (!isEnabled) return;
+    if (!isEnabled) return false;
+    unlockMobileAudioHardware();
     if (!ctx) init();
+    playSilentWebAudioTick();
+
     const fadeIn = () => {
-      if (!isEnabled || hasUnlockedAudio || !ctx || ctx.state !== "running") return;
-      hasUnlockedAudio = true;
+      if (!isEnabled || !ctx || ctx.state !== "running") return;
+      if (!hasUnlockedAudio) {
+        hasUnlockedAudio = true;
+        lastChordChangeAt = performance.now();
+        nextSparseDropAt = performance.now() + 1400;
+      }
       const now = ctx.currentTime;
       masterGain.gain.cancelScheduledValues(now);
-      masterGain.gain.setTargetAtTime(0.95, now, 0.55);
-      lastChordChangeAt = performance.now();
-      nextSparseDropAt = performance.now() + 1800;
+      masterGain.gain.setTargetAtTime(0.95, now, 0.45);
     };
 
     if (ctx.state === "running") {
       fadeIn();
-    } else if (ctx.state === "suspended") {
+    } else if (ctx.state === "suspended" || ctx.state === "interrupted") {
       ctx.resume().then(fadeIn).catch(() => { });
     }
+    return hasUnlockedAudio;
   }
 
   function toggle() {
+    unlockMobileAudioHardware();
     if (!ctx) init();
+
+    // ON設定なのにまだスマホ等でアンロック前だった場合は、OFFにせず即鳴らす
+    if (isEnabled && (!hasUnlockedAudio || ctx.state !== "running")) {
+      ensureStarted();
+      setTimeout(() => playThemeChime(isDayMode), 60);
+      return true;
+    }
+
     isEnabled = !isEnabled;
 
     if (isEnabled) {
-      if (ctx.state === "suspended") {
-        ctx.resume().then(() => {
-          hasUnlockedAudio = true;
-          const now = ctx.currentTime;
-          masterGain.gain.cancelScheduledValues(now);
-          masterGain.gain.setTargetAtTime(0.95, now, 0.4);
-          playThemeChime(isDayMode);
-        }).catch(() => { });
-      } else {
+      playSilentWebAudioTick();
+      const startNow = () => {
         hasUnlockedAudio = true;
         const now = ctx.currentTime;
         masterGain.gain.cancelScheduledValues(now);
-        masterGain.gain.setTargetAtTime(0.95, now, 0.4);
+        masterGain.gain.setTargetAtTime(0.95, now, 0.35);
         playThemeChime(isDayMode);
+      };
+      if (ctx.state !== "running") {
+        ctx.resume().then(startNow).catch(() => { });
+      } else {
+        startNow();
       }
       lastChordChangeAt = performance.now();
-      nextSparseDropAt = performance.now() + 1800;
+      nextSparseDropAt = performance.now() + 1600;
     } else {
       const now = ctx.currentTime;
       masterGain.gain.cancelScheduledValues(now);
-      masterGain.gain.setTargetAtTime(0.0001, now, 0.35);
+      masterGain.gain.setTargetAtTime(0.0001, now, 0.3);
     }
     return isEnabled;
   }
@@ -597,17 +650,16 @@ const soundEngine = (() => {
 })();
 
 const soundToggleBtn = document.getElementById("sound-toggle");
-const soundLabel = document.getElementById("sound-label");
 
 soundToggleBtn.classList.add("is-sound-on");
 soundToggleBtn.setAttribute("aria-pressed", "true");
-soundLabel.textContent = "SOUND ON";
-soundEngine.ensureStarted();
 
 const unlockOnFirstGesture = (e) => {
   if (e.target && e.target.closest && e.target.closest("#sound-toggle")) return;
   soundEngine.ensureStarted();
 };
+window.addEventListener("touchstart", unlockOnFirstGesture, { passive: true });
+window.addEventListener("touchend", unlockOnFirstGesture, { passive: true });
 window.addEventListener("pointerdown", unlockOnFirstGesture, { passive: true });
 window.addEventListener("keydown", unlockOnFirstGesture, { passive: true });
 
@@ -615,7 +667,6 @@ soundToggleBtn.addEventListener("click", () => {
   const on = soundEngine.toggle();
   soundToggleBtn.classList.toggle("is-sound-on", on);
   soundToggleBtn.setAttribute("aria-pressed", String(on));
-  soundLabel.textContent = on ? "SOUND ON" : "SOUND OFF";
 });
 
 // =========================================
@@ -624,7 +675,6 @@ soundToggleBtn.addEventListener("click", () => {
 let isDayMode = false;
 let dayFactor = 0;
 const themeToggleBtn = document.getElementById("theme-toggle");
-const themeLabel = document.getElementById("theme-label");
 
 const NIGHT_BG_HEX = new THREE.Color(0x040407);
 const DAY_BG_HEX = new THREE.Color(0xeff1f5);
@@ -633,7 +683,10 @@ const currentBgColor = NIGHT_BG_HEX.clone();
 function toggleDayNight(forceMode) {
   isDayMode = typeof forceMode === "boolean" ? forceMode : !isDayMode;
   document.body.dataset.theme = isDayMode ? "day" : "night";
-  themeLabel.textContent = isDayMode ? "DAY" : "NIGHT";
+  themeToggleBtn.setAttribute(
+    "aria-label",
+    isDayMode ? "昼モード（クリックで夜に切り替え）" : "夜モード（クリックで昼に切り替え）"
+  );
   soundEngine.playThemeChime(isDayMode);
 }
 
@@ -644,8 +697,6 @@ themeToggleBtn.addEventListener("click", () => toggleDayNight());
 // =========================================
 const heroPhotoFrame = document.getElementById("hero-photo-frame");
 const heroEdgeDots = document.getElementById("hero-edge-dots");
-let lastMaskW = 0;
-let lastMaskH = 0;
 
 function buildHeroDotMask() {
   if (!heroPhotoFrame || !heroEdgeDots) return;
@@ -696,7 +747,7 @@ function buildHeroDotMask() {
 }
 
 // =========================================
-// HOME：横流しトラック（3Dチルト連動＋キャッシュ化）
+// HOME：横流しトラック（Safari Flexbox対策＋3Dチルト連動）
 // =========================================
 const trackPhotos = document.getElementById("track-photos");
 const trackMedia = document.getElementById("track-media");
@@ -1544,7 +1595,9 @@ const dayHaloMesh = new THREE.Mesh(new THREE.PlaneGeometry(52, 52), dayHaloMat);
 dayHaloMesh.position.set(2.5, 13.5, -24);
 scene.add(dayHaloMesh);
 
-// 月
+// =========================================
+// 月 ＆ ハイブリッド操作ガイド（糸の光の粒＋初回揺れ＋ファインダー引き出し線）
+// =========================================
 const MOON_Z = 2.0;
 const PULL_SWITCH_THRESHOLD = 2.15;
 const moonAnchor = new THREE.Vector3(3.0, 18.0, MOON_Z);
@@ -1573,16 +1626,127 @@ const stringMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: tr
 const moonString = new THREE.Line(stringGeo, stringMat);
 scene.add(moonString);
 
-function updateMoonString() {
+const moonCalloutEl = document.getElementById("moon-callout");
+const moonProjVec = new THREE.Vector3();
+let hasInteractedMoon = false;
+let moonHintReady = false;
+
+// 糸の上を滑り落ちる極小の光の粒（案B）
+const stringBeadGeo = new THREE.BufferGeometry();
+stringBeadGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array([0, -999, 0]), 3));
+const stringBeadMat = new THREE.ShaderMaterial({
+  uniforms: {
+    uOpacity: { value: 0.0 },
+    uDayFactor: { value: 0.0 },
+    uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) }
+  },
+  vertexShader: `
+    uniform float uPixelRatio;
+    void main() {
+      vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+      gl_PointSize = 11.0 * uPixelRatio * (18.0 / max(-mvPosition.z, 1.0));
+      gl_Position = projectionMatrix * mvPosition;
+    }
+  `,
+  fragmentShader: `
+    uniform float uOpacity;
+    uniform float uDayFactor;
+    void main() {
+      if (uOpacity <= 0.005) discard;
+      float d = length(gl_PointCoord - 0.5);
+      if (d > 0.5) discard;
+      float core = exp(-d * d * 34.0);
+      float halo = exp(-d * d * 8.5) * 0.45;
+      vec3 nightCol = mix(vec3(0.62, 0.90, 0.94), vec3(1.0), core * 0.75);
+      vec3 dayCol = vec3(0.14, 0.22, 0.30);
+      vec3 col = mix(nightCol, dayCol, uDayFactor);
+      gl_FragColor = vec4(col, clamp((core + halo) * uOpacity, 0.0, 1.0));
+    }
+  `,
+  transparent: true,
+  depthWrite: false
+});
+const moonStringBead = new THREE.Points(stringBeadGeo, stringBeadMat);
+scene.add(moonStringBead);
+
+function dismissMoonHint() {
+  if (hasInteractedMoon) return;
+  hasInteractedMoon = true;
+  if (moonCalloutEl) {
+    moonCalloutEl.classList.remove("is-visible");
+    moonCalloutEl.classList.add("is-dismissed");
+  }
+  stringBeadMat.uniforms.uOpacity.value = 0.0;
+}
+
+function triggerInitialMoonNudge() {
+  if (hasInteractedMoon || !isHomeActive) return;
+  moonHintReady = true;
+  // 一度だけ軽く「コトン」と下へ弾ませる
+  moonVel.y -= 0.16;
+  moonVel.x += 0.025;
+}
+
+function updateMoonString(t = 0) {
   const topOfMoon = moonPos.clone().add(new THREE.Vector3(0, 1.12, 0));
   const mid = moonAnchor.clone().lerp(topOfMoon, 0.5);
   const tension = isMoonPullArmed ? 0.15 : 1.0;
   mid.x += -moonVel.x * 1.4 * tension;
   mid.y -= Math.min(0.32, Math.abs(moonPos.x - moonAnchor.x) * 0.06) * tension;
-  const pts = new THREE.QuadraticBezierCurve3(moonAnchor, mid, topOfMoon).getPoints(stringPointCount - 1);
+  const curve = new THREE.QuadraticBezierCurve3(moonAnchor, mid, topOfMoon);
+  const pts = curve.getPoints(stringPointCount - 1);
   const posAttr = stringGeo.attributes.position;
   for (let i = 0; i < pts.length; i++) posAttr.setXYZ(i, pts[i].x, pts[i].y, pts[i].z);
   posAttr.needsUpdate = true;
+
+  // 糸の上を数秒おきに滑り落ちる光の粒
+  if (!hasInteractedMoon && moonHintReady && smoothScroll < 0.14) {
+    const cycle = t % 4.4;
+    if (cycle < 1.35) {
+      const p = cycle / 1.35;
+      const eased = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+      const beadPt = curve.getPoint(eased);
+      const bAttr = stringBeadGeo.attributes.position;
+      bAttr.setXYZ(0, beadPt.x, beadPt.y, beadPt.z);
+      bAttr.needsUpdate = true;
+      const fade = Math.sin(p * Math.PI);
+      stringBeadMat.uniforms.uOpacity.value = fade * (1.0 - smoothScroll / 0.14) * 0.92;
+      stringBeadMat.uniforms.uDayFactor.value = dayFactor;
+    } else {
+      stringBeadMat.uniforms.uOpacity.value = 0.0;
+    }
+  } else {
+    stringBeadMat.uniforms.uOpacity.value = 0.0;
+  }
+
+  // ファインダー風コールアウトの3D追従（案C）
+  if (moonCalloutEl && !hasInteractedMoon) {
+    if (!moonHintReady || !isHomeActive || smoothScroll > 0.11 || isDraggingMoon) {
+      moonCalloutEl.classList.remove("is-visible");
+    } else {
+      moonProjVec.copy(moonPos).project(camera);
+      const centerX = (moonProjVec.x * 0.5 + 0.5) * window.innerWidth;
+      const flipLeft = centerX > window.innerWidth - 155;
+      moonCalloutEl.classList.toggle("is-flip-left", flipLeft);
+
+      moonProjVec.set(
+        moonPos.x + (flipLeft ? -0.92 : 0.92),
+        moonPos.y - 0.62,
+        moonPos.z
+      ).project(camera);
+
+      const sx = (moonProjVec.x * 0.5 + 0.5) * window.innerWidth;
+      const sy = (-moonProjVec.y * 0.5 + 0.5) * window.innerHeight;
+
+      if (sy > 24 && sy < window.innerHeight - 40) {
+        const tx = flipLeft ? sx - moonCalloutEl.offsetWidth : sx;
+        moonCalloutEl.style.transform = `translate3d(${tx.toFixed(1)}px, ${sy.toFixed(1)}px, 0)`;
+        moonCalloutEl.classList.add("is-visible");
+      } else {
+        moonCalloutEl.classList.remove("is-visible");
+      }
+    }
+  }
 }
 
 // =========================================
@@ -2414,6 +2578,7 @@ function updateResponsiveScene() {
   const pr = Math.min(window.devicePixelRatio, 2);
   if (stars.userData.starShaderMat) stars.userData.starShaderMat.uniforms.uPixelRatio.value = pr;
   if (stars.userData.nebMat) stars.userData.nebMat.uniforms.uPixelRatio.value = pr;
+  stringBeadMat.uniforms.uPixelRatio.value = pr;
   treeParticles.setPixelRatio(pr);
   swarmingFlocks.setPixelRatio(pr);
 }
@@ -2442,10 +2607,6 @@ function setPointerNDCFromXY(clientX, clientY) {
   pointerNDC.y = -(clientY / window.innerHeight) * 2 + 1;
 }
 
-function updatePointerNDC(e) {
-  setPointerNDCFromXY(e.clientX, e.clientY);
-}
-
 function hitTestMoon(clientX, clientY) {
   setPointerNDCFromXY(clientX, clientY);
   raycaster.setFromCamera(pointerNDC, camera);
@@ -2453,6 +2614,7 @@ function hitTestMoon(clientX, clientY) {
 }
 
 function startMoonDrag(clientX, clientY) {
+  dismissMoonHint();
   isDraggingMoon = true;
   isMoonPullArmed = false;
   document.body.classList.add("is-dragging-moon");
@@ -3002,7 +3164,7 @@ function animate() {
     }
     moonGroup.position.copy(moonPos);
     moonGroup.rotation.z = -(moonPos.x - moonRestPos.x) * 0.08;
-    updateMoonString();
+    updateMoonString(t);
 
     updateHorizontalTracks(scrollVel);
     renderer.render(scene, camera);
