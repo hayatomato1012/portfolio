@@ -2419,7 +2419,7 @@ function updateResponsiveScene() {
 }
 
 // =========================================
-// インタラクション統合
+// インタラクション統合（PC＋スマホ最適化）
 // =========================================
 const raycaster = new THREE.Raycaster();
 const pointerNDC = new THREE.Vector2();
@@ -2432,17 +2432,55 @@ let isDraggingMoon = false;
 let isHomeActive = true;
 let pointerDownTime = 0;
 let pointerDownPos = { x: 0, y: 0 };
+let lastPointerPos = { x: 0, y: 0 };
 let holdGravityTimer = null;
 let isGravityHolding = false;
+let activePointerId = null;
+
+function setPointerNDCFromXY(clientX, clientY) {
+  pointerNDC.x = (clientX / window.innerWidth) * 2 - 1;
+  pointerNDC.y = -(clientY / window.innerHeight) * 2 + 1;
+}
 
 function updatePointerNDC(e) {
-  pointerNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
-  pointerNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
+  setPointerNDCFromXY(e.clientX, e.clientY);
+}
+
+function hitTestMoon(clientX, clientY) {
+  setPointerNDCFromXY(clientX, clientY);
+  raycaster.setFromCamera(pointerNDC, camera);
+  return raycaster.intersectObject(moonHitSphere, false).length > 0;
+}
+
+function startMoonDrag(clientX, clientY) {
+  isDraggingMoon = true;
+  isMoonPullArmed = false;
+  document.body.classList.add("is-dragging-moon");
+  setPointerNDCFromXY(clientX, clientY);
+  raycaster.setFromCamera(pointerNDC, camera);
+  if (raycaster.ray.intersectPlane(dragPlane, dragIntersect)) {
+    dragOffset.copy(moonPos).sub(dragIntersect);
+  }
+}
+
+function moveMoonDrag(clientX, clientY) {
+  setPointerNDCFromXY(clientX, clientY);
+  raycaster.setFromCamera(pointerNDC, camera);
+  if (raycaster.ray.intersectPlane(dragPlane, dragIntersect)) {
+    const target = dragIntersect.clone().add(dragOffset);
+    target.x = THREE.MathUtils.clamp(target.x, moonDragBounds.minX, moonDragBounds.maxX);
+    target.y = THREE.MathUtils.clamp(target.y, moonDragBounds.minY, moonDragBounds.maxY);
+    moonVel.copy(target).sub(moonPos).multiplyScalar(0.35);
+    moonPos.lerp(target, 0.45);
+    soundEngine.reactMoonMotion(moonVel.length(), isDayMode);
+
+    const pullDist = moonRestPos.y - moonPos.y;
+    isMoonPullArmed = pullDist >= PULL_SWITCH_THRESHOLD;
+  }
 }
 
 function triggerTreePulse(clientX, clientY) {
-  pointerNDC.x = (clientX / window.innerWidth) * 2 - 1;
-  pointerNDC.y = -(clientY / window.innerHeight) * 2 + 1;
+  setPointerNDCFromXY(clientX, clientY);
   raycaster.setFromCamera(pointerNDC, camera);
 
   let hitPoint = null;
@@ -2471,32 +2509,65 @@ function triggerTreePulse(clientX, clientY) {
   );
 }
 
+// スマホの Pull-to-Refresh / スクロール競合を防ぐためのタッチ専用ガード
+window.addEventListener("touchstart", (e) => {
+  if (!isHomeActive || lightbox.classList.contains("is-open")) return;
+  if (e.touches.length !== 1) return;
+  if (e.target.closest("a, button, .h-card, .roots-card")) return;
+
+  const touch = e.touches[0];
+  lastPointerPos = { x: touch.clientX, y: touch.clientY };
+
+  // 月に触れた瞬間にドラッグ開始＆ブラウザの更新ジェスチャーを遮断
+  if (hitTestMoon(touch.clientX, touch.clientY)) {
+    e.preventDefault();
+    startMoonDrag(touch.clientX, touch.clientY);
+  }
+}, { passive: false });
+
+window.addEventListener("touchmove", (e) => {
+  if (!isHomeActive) return;
+  if (e.touches.length === 1) {
+    lastPointerPos = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  }
+
+  // 月ドラッグ中、またはパーティクル集合中のみブラウザのスクロール／引っ張って更新を止める
+  if (isDraggingMoon || isGravityHolding) {
+    e.preventDefault();
+    if (isDraggingMoon && e.touches.length === 1) {
+      moveMoonDrag(e.touches[0].clientX, e.touches[0].clientY);
+    }
+  }
+}, { passive: false });
+
 window.addEventListener("pointermove", (e) => {
   if (!isHomeActive) return;
-  updatePointerNDC(e);
-  raycaster.setFromCamera(pointerNDC, camera);
+  if (activePointerId !== null && e.pointerId !== activePointerId) return;
+
+  lastPointerPos = { x: e.clientX, y: e.clientY };
 
   if (isDraggingMoon) {
-    if (raycaster.ray.intersectPlane(dragPlane, dragIntersect)) {
-      const target = dragIntersect.clone().add(dragOffset);
-      target.x = THREE.MathUtils.clamp(target.x, moonDragBounds.minX, moonDragBounds.maxX);
-      target.y = THREE.MathUtils.clamp(target.y, moonDragBounds.minY, moonDragBounds.maxY);
-      moonVel.copy(target).sub(moonPos).multiplyScalar(0.35);
-      moonPos.lerp(target, 0.45);
-      soundEngine.reactMoonMotion(moonVel.length(), isDayMode);
-
-      const pullDist = moonRestPos.y - moonPos.y;
-      isMoonPullArmed = pullDist >= PULL_SWITCH_THRESHOLD;
-    }
+    moveMoonDrag(e.clientX, e.clientY);
     return;
+  }
+
+  // 集合発動前に指を大きく動かしたら通常スクロールとみなし、長押しタイマーを解除
+  if (holdGravityTimer && !isGravityHolding) {
+    const moveDist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+    if (moveDist > 12) {
+      clearTimeout(holdGravityTimer);
+      holdGravityTimer = null;
+    }
   }
 
   if (isGravityHolding) {
     particleSystem.setGravityWell(true, e.clientX, e.clientY);
+    return;
   }
 
-  const hits = raycaster.intersectObject(moonHitSphere, false);
-  document.body.classList.toggle("is-hovering-moon", hits.length > 0);
+  if (e.pointerType !== "touch") {
+    document.body.classList.toggle("is-hovering-moon", hitTestMoon(e.clientX, e.clientY));
+  }
 });
 
 window.addEventListener("pointerdown", (e) => {
@@ -2518,64 +2589,85 @@ window.addEventListener("pointerdown", (e) => {
 
   if (e.target.closest("a, button, .h-card, .roots-card")) return;
 
-  updatePointerNDC(e);
-  raycaster.setFromCamera(pointerNDC, camera);
-  const hits = raycaster.intersectObject(moonHitSphere, false);
+  activePointerId = e.pointerId;
+  pointerDownPos = { x: e.clientX, y: e.clientY };
+  lastPointerPos = { x: e.clientX, y: e.clientY };
 
-  if (hits.length > 0) {
-    isDraggingMoon = true;
-    isMoonPullArmed = false;
-    document.body.classList.add("is-dragging-moon");
-    if (raycaster.ray.intersectPlane(dragPlane, dragIntersect)) {
-      dragOffset.copy(moonPos).sub(dragIntersect);
-    }
+  // touchstart 側ですでに月を掴んでいればそのまま継続
+  if (isDraggingMoon) return;
+
+  if (hitTestMoon(e.clientX, e.clientY)) {
+    startMoonDrag(e.clientX, e.clientY);
     return;
   }
 
   pointerDownTime = performance.now();
-  pointerDownPos = { x: e.clientX, y: e.clientY };
 
   clearTimeout(holdGravityTimer);
   holdGravityTimer = setTimeout(() => {
+    holdGravityTimer = null;
     isGravityHolding = true;
     document.body.classList.add("is-holding-gravity");
-    particleSystem.setGravityWell(true, pointerDownPos.x, pointerDownPos.y);
-  }, 220);
+    particleSystem.setGravityWell(true, lastPointerPos.x, lastPointerPos.y);
+  }, 200);
 });
 
-window.addEventListener("pointerup", (e) => {
+function finishPointerInteraction(e, isCanceled = false) {
+  if (e && activePointerId !== null && e.pointerId !== undefined && e.pointerId !== activePointerId) {
+    return;
+  }
+
   clearTimeout(holdGravityTimer);
+  holdGravityTimer = null;
+  activePointerId = null;
+
+  const endX = (e && typeof e.clientX === "number") ? e.clientX : lastPointerPos.x;
+  const endY = (e && typeof e.clientY === "number") ? e.clientY : lastPointerPos.y;
 
   if (isDraggingMoon) {
     isDraggingMoon = false;
     document.body.classList.remove("is-dragging-moon");
-    if (isMoonPullArmed) {
+    if (!isCanceled && isMoonPullArmed) {
       isMoonPullArmed = false;
       toggleDayNight();
       moonVel.y += 0.42;
       treeParticles.spawnBurst(moonPos.clone(), 55);
+    } else {
+      isMoonPullArmed = false;
     }
+    pointerDownTime = 0;
     return;
   }
 
   if (isGravityHolding) {
     isGravityHolding = false;
     document.body.classList.remove("is-holding-gravity");
-    particleSystem.releaseGravityWell(e.clientX, e.clientY);
-    soundEngine.playGravityRelease(isDayMode);
+    particleSystem.releaseGravityWell(endX, endY);
+    if (!isCanceled) soundEngine.playGravityRelease(isDayMode);
+    pointerDownTime = 0;
     return;
   }
 
-  if (isHomeActive && pointerDownTime > 0) {
+  if (!isCanceled && isHomeActive && pointerDownTime > 0 && e) {
     const dt = performance.now() - pointerDownTime;
-    const moveDist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+    const moveDist = Math.hypot(endX - pointerDownPos.x, endY - pointerDownPos.y);
     if (dt < 260 && moveDist < 12 && !e.target.closest("a, button, .h-card, .roots-card")) {
-      triggerTreePulse(e.clientX, e.clientY);
-      particleSystem.burst2D(e.clientX, e.clientY, 18);
+      triggerTreePulse(endX, endY);
+      particleSystem.burst2D(endX, endY, 18);
     }
   }
   pointerDownTime = 0;
+}
+
+window.addEventListener("pointerup", (e) => finishPointerInteraction(e, false));
+window.addEventListener("pointercancel", (e) => finishPointerInteraction(e, true));
+window.addEventListener("touchend", () => {
+  if (isDraggingMoon || isGravityHolding) finishPointerInteraction(null, false);
 });
+window.addEventListener("touchcancel", () => {
+  if (isDraggingMoon || isGravityHolding) finishPointerInteraction(null, true);
+});
+window.addEventListener("blur", () => finishPointerInteraction(null, true));
 
 // =========================================
 // 2D微細粒子＆極細波紋システム

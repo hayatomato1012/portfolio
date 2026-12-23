@@ -1297,3 +1297,19 @@ body[data-theme="day"] .h-card::after {
     opacity: 0.9;
   }
 }
+
+/* =========================================
+   スマホ操作感の改善（Pull-to-Refresh抑制・ドラッグ保護）
+   ========================================= */
+html,
+body {
+  overscroll-behavior-y: none;
+}
+
+body.is-dragging-moon,
+body.is-holding-gravity {
+  touch-action: none;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
