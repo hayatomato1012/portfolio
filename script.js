@@ -69,6 +69,10 @@ function tryDismissLoader(force = false) {
       setTimeout(() => {
         if (typeof triggerInitialMoonNudge === "function") triggerInitialMoonNudge();
       }, 420);
+      // 少し遅れて木の上部から控えめな予告パルスを一度だけ走らせる
+      setTimeout(() => {
+        if (typeof triggerInitialTreeHint === "function") triggerInitialTreeHint();
+      }, 1050);
     });
   });
 }
@@ -1350,7 +1354,7 @@ const LIGHT_COLORS = {
 };
 
 // =========================================
-// 360° 全天球の星空＋天の川
+// 360° 全天球の星空＋天の川（高密度・負荷最適化）
 // =========================================
 function createEtherealStarfield() {
   const starGroup = new THREE.Group();
@@ -1366,7 +1370,8 @@ function createEtherealStarfield() {
   const tiltEuler = new THREE.Euler(0.36, 0, 0.24);
   const tmpVec = new THREE.Vector3();
 
-  const count = 36000;
+  const isMobileLike = window.innerWidth < 768 || navigator.maxTouchPoints > 1;
+  const count = isMobileLike ? 75000 : 160000;
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);
   const sizes = new Float32Array(count);
@@ -1374,8 +1379,8 @@ function createEtherealStarfield() {
   const brightness = new Float32Array(count);
 
   const clusterDirs = [];
-  for (let c = 0; c < 16; c++) {
-    const az = (c / 16) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+  for (let c = 0; c < 20; c++) {
+    const az = (c / 20) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
     const lat = (Math.random() - 0.5) * 0.32;
     const v = new THREE.Vector3(
       Math.cos(lat) * Math.cos(az),
@@ -1387,7 +1392,7 @@ function createEtherealStarfield() {
 
   for (let i = 0; i < count; i++) {
     const mode = Math.random();
-    if (mode < 0.56) {
+    if (mode < 0.58) {
       const az = Math.random() * Math.PI * 2;
       const lat = (Math.random() + Math.random() + Math.random() + Math.random() - 2.0) * 0.23;
       const rad = 64 + Math.random() * 28;
@@ -1396,7 +1401,7 @@ function createEtherealStarfield() {
         Math.sin(lat),
         Math.cos(lat) * Math.sin(az)
       ).applyEuler(tiltEuler).multiplyScalar(rad);
-    } else if (mode < 0.72) {
+    } else if (mode < 0.74) {
       const baseDir = clusterDirs[i % clusterDirs.length];
       const rad = 66 + Math.random() * 24;
       const jitter = Math.pow(Math.random(), 1.6) * 14.0;
@@ -1418,19 +1423,22 @@ function createEtherealStarfield() {
     positions[i * 3 + 1] = tmpVec.y;
     positions[i * 3 + 2] = tmpVec.z;
 
+    // 増やした星のほとんどを微細な星屑に振り分け、白飛びとオーバードローを防止
     const r = Math.random();
-    const isHeroStar = r > 0.994;
-    const isMidStar = r > 0.94 && !isHeroStar;
+    const isHeroStar = r > 0.9985;
+    const isMidStar = r > 0.985 && !isHeroStar;
     sizes[i] = isHeroStar
-      ? 14.0 + Math.random() * 16.0
-      : (isMidStar ? 5.2 + Math.random() * 6.0 : 1.1 + Math.pow(r, 2.8) * 3.8);
+      ? 13.5 + Math.random() * 15.0
+      : (isMidStar ? 4.8 + Math.random() * 5.2 : 0.85 + Math.pow(r, 3.2) * 2.6);
 
     const baseCol = palette[Math.floor(Math.random() * palette.length)].clone();
-    if (!isHeroStar && !isMidStar) baseCol.lerp(new THREE.Color(0xffffff), Math.random() * 0.35);
+    if (!isHeroStar && !isMidStar) baseCol.lerp(new THREE.Color(0xffffff), Math.random() * 0.42);
     colors[i * 3] = baseCol.r; colors[i * 3 + 1] = baseCol.g; colors[i * 3 + 2] = baseCol.b;
 
     phases[i] = Math.random() * Math.PI * 2;
-    brightness[i] = isHeroStar ? 1.0 : (isMidStar ? 0.68 + Math.random() * 0.32 : 0.25 + Math.random() * 0.6);
+    brightness[i] = isHeroStar
+      ? 0.95
+      : (isMidStar ? 0.62 + Math.random() * 0.30 : 0.16 + Math.random() * 0.46);
   }
 
   const geo = new THREE.BufferGeometry();
@@ -1596,7 +1604,7 @@ dayHaloMesh.position.set(2.5, 13.5, -24);
 scene.add(dayHaloMesh);
 
 // =========================================
-// 月 ＆ ハイブリッド操作ガイド（糸の光の粒＋初回揺れ＋ファインダー引き出し線）
+// 月 ＆ 木のハイブリッド操作ガイド
 // =========================================
 const MOON_Z = 2.0;
 const PULL_SWITCH_THRESHOLD = 2.15;
@@ -1746,6 +1754,58 @@ function updateMoonString(t = 0) {
         moonCalloutEl.classList.remove("is-visible");
       }
     }
+  }
+}
+
+const treeCalloutEl = document.getElementById("tree-callout");
+const treeProjVec = new THREE.Vector3();
+let hasInteractedTree = false;
+let treeHintReady = false;
+
+function dismissTreeHint() {
+  if (hasInteractedTree) return;
+  hasInteractedTree = true;
+  if (treeCalloutEl) {
+    treeCalloutEl.classList.remove("is-visible");
+    treeCalloutEl.classList.add("is-dismissed");
+  }
+}
+
+function triggerInitialTreeHint() {
+  if (hasInteractedTree || !isHomeActive) return;
+  treeHintReady = true;
+  // 木の左上あたりから控えめな予告パルスを一度だけ走らせる（音なし）
+  if (treeBioUniforms.uPulseStrength.value < 0.05) {
+    const isNarrow = window.innerWidth < window.innerHeight;
+    treeBioUniforms.uPulseOrigin.value.set(isNarrow ? -1.4 : -2.5, 8.2, -1.6);
+    treeBioUniforms.uPulseRadius.value = 0.0;
+    treeBioUniforms.uPulseStrength.value = 0.72;
+    treeBioUniforms.uPulseSeed.value = Math.random() * 100.0;
+  }
+}
+
+function updateTreeCallout() {
+  if (!treeCalloutEl || hasInteractedTree) return;
+  if (!treeHintReady || !isHomeActive || smoothScroll > 0.14 || isDraggingMoon) {
+    treeCalloutEl.classList.remove("is-visible");
+    return;
+  }
+
+  const isNarrow = window.innerWidth < window.innerHeight;
+  treeProjVec.set(isNarrow ? -1.55 : -2.65, isNarrow ? 8.3 : 8.6, -1.2).project(camera);
+
+  const sx = (treeProjVec.x * 0.5 + 0.5) * window.innerWidth;
+  const sy = (-treeProjVec.y * 0.5 + 0.5) * window.innerHeight;
+
+  if (sy > 40 && sy < window.innerHeight - 40) {
+    const flipRight = sx < 130;
+    treeCalloutEl.classList.toggle("is-flip-right", flipRight);
+    const tx = flipRight ? sx : sx - treeCalloutEl.offsetWidth;
+    const ty = sy - treeCalloutEl.offsetHeight + 3;
+    treeCalloutEl.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0)`;
+    treeCalloutEl.classList.add("is-visible");
+  } else {
+    treeCalloutEl.classList.remove("is-visible");
   }
 }
 
@@ -2642,6 +2702,7 @@ function moveMoonDrag(clientX, clientY) {
 }
 
 function triggerTreePulse(clientX, clientY) {
+  dismissTreeHint();
   setPointerNDCFromXY(clientX, clientY);
   raycaster.setFromCamera(pointerNDC, camera);
 
@@ -3165,6 +3226,7 @@ function animate() {
     moonGroup.position.copy(moonPos);
     moonGroup.rotation.z = -(moonPos.x - moonRestPos.x) * 0.08;
     updateMoonString(t);
+    updateTreeCallout();
 
     updateHorizontalTracks(scrollVel);
     renderer.render(scene, camera);
