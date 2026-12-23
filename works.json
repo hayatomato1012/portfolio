@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-23T12:39:24Z",
+  "updatedAt": "2026-12-23T12:51:25Z",
   "hero": {
     "src": "media/hero-photo.jpg",
     "alt": "Hayato Fukasawa Hero Photograph"
@@ -237,11 +237,11 @@
   "mediaArt": [
     {
       "id": "vid_40cb5bb2",
-      "title": "Hakudou_Po",
+      "title": "Hakudou_P",
       "date": "2026",
       "description": "",
       "video": "media/video/hakudou_portfolio.mov",
-      "poster": "media/video/2026-12-23-213805.png",
+      "poster": "media/video/poster-96fd8c.jpg",
       "featured": true
     }
   ]
