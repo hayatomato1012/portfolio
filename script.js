@@ -1774,10 +1774,10 @@ function dismissTreeHint() {
 function triggerInitialTreeHint() {
   if (hasInteractedTree || !isHomeActive) return;
   treeHintReady = true;
-  // 木の左上あたりから控えめな予告パルスを一度だけ走らせる（音なし）
+  // 木の左上輪郭あたりから控えめな予告パルスを一度だけ走らせる（音なし）
   if (treeBioUniforms.uPulseStrength.value < 0.05) {
     const isNarrow = window.innerWidth < window.innerHeight;
-    treeBioUniforms.uPulseOrigin.value.set(isNarrow ? -1.4 : -2.5, 8.2, -1.6);
+    treeBioUniforms.uPulseOrigin.value.set(isNarrow ? -1.6 : -3.2, 10.2, -1.4);
     treeBioUniforms.uPulseRadius.value = 0.0;
     treeBioUniforms.uPulseStrength.value = 0.72;
     treeBioUniforms.uPulseSeed.value = Math.random() * 100.0;
@@ -1792,16 +1792,17 @@ function updateTreeCallout() {
   }
 
   const isNarrow = window.innerWidth < window.innerHeight;
-  treeProjVec.set(isNarrow ? -1.55 : -2.65, isNarrow ? 8.3 : 8.6, -1.2).project(camera);
+  // 樹冠の左上エッジを起点にし、テキストが空の領域に浮く高さへ配置
+  treeProjVec.set(isNarrow ? -1.85 : -3.45, isNarrow ? 10.7 : 10.55, -1.2).project(camera);
 
   const sx = (treeProjVec.x * 0.5 + 0.5) * window.innerWidth;
   const sy = (-treeProjVec.y * 0.5 + 0.5) * window.innerHeight;
 
-  if (sy > 40 && sy < window.innerHeight - 40) {
+  if (sy > 48 && sy < window.innerHeight - 40) {
     const flipRight = sx < 130;
     treeCalloutEl.classList.toggle("is-flip-right", flipRight);
     const tx = flipRight ? sx : sx - treeCalloutEl.offsetWidth;
-    const ty = sy - treeCalloutEl.offsetHeight + 3;
+    const ty = sy - treeCalloutEl.offsetHeight + 2;
     treeCalloutEl.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0)`;
     treeCalloutEl.classList.add("is-visible");
   } else {
@@ -3164,16 +3165,29 @@ function animate() {
 
     hemiLight.color.copy(LIGHT_COLORS.hemiSkyNight).lerp(LIGHT_COLORS.hemiSkyDay, dayFactor);
     hemiLight.groundColor.copy(LIGHT_COLORS.hemiGndNight).lerp(LIGHT_COLORS.hemiGndDay, dayFactor);
-    hemiLight.intensity = THREE.MathUtils.lerp(0.65, 1.48, dayFactor);
+    // 昼は環境光を抑えめにして、サイド光の明暗差を際立たせる
+    hemiLight.intensity = THREE.MathUtils.lerp(0.65, 0.88, dayFactor);
 
+    // 昼モード時はライト位置を右サイド（低い斜光）へ滑らかに移動
+    moonKeyLight.position.set(
+      THREE.MathUtils.lerp(12, 24, dayFactor),
+      THREE.MathUtils.lerp(18, 4.5, dayFactor),
+      THREE.MathUtils.lerp(14, 2.5, dayFactor)
+    );
     moonKeyLight.color.copy(LIGHT_COLORS.keyNight).lerp(LIGHT_COLORS.keyDay, dayFactor);
-    moonKeyLight.intensity = THREE.MathUtils.lerp(2.1, 1.85, dayFactor);
+    moonKeyLight.intensity = THREE.MathUtils.lerp(2.1, 2.85, dayFactor);
 
+    // 反対側（左奥）から冷たいリム光をうっすら当てて影側の輪郭を残す
+    backRimLight.position.set(
+      THREE.MathUtils.lerp(-14, -20, dayFactor),
+      THREE.MathUtils.lerp(6, 9, dayFactor),
+      THREE.MathUtils.lerp(-16, -8, dayFactor)
+    );
     backRimLight.color.copy(LIGHT_COLORS.rimNight).lerp(LIGHT_COLORS.rimDay, dayFactor);
-    backRimLight.intensity = THREE.MathUtils.lerp(2.2, 1.35, dayFactor);
+    backRimLight.intensity = THREE.MathUtils.lerp(2.2, 1.15, dayFactor);
 
     rootFillLight.color.copy(LIGHT_COLORS.rootNight).lerp(LIGHT_COLORS.rootDay, dayFactor);
-    rootFillLight.intensity = THREE.MathUtils.lerp(1.4, 0.95, dayFactor);
+    rootFillLight.intensity = THREE.MathUtils.lerp(1.4, 0.65, dayFactor);
 
     stringMat.color.setRGB(
       THREE.MathUtils.lerp(1.0, 0.16, dayFactor),
